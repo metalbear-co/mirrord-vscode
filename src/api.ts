@@ -538,9 +538,10 @@ export class MirrordAPI {
   /**
   * Runs a login command (`login`, `logout`, `whoami`) and returns what it printed, whatever its
   * exit code: these commands print their errors for a person, not as JSON, so the caller decides
-  * how to show them. `env` holds the variables of the session the command acts for (`launch.json`'s
-  * `env`, where `HOME` picks the login store). `onStdoutLine` gets each line as it arrives;
-  * cancelling `token` kills the CLI.
+  * how to show them. `env` holds the variables to run with on top of the extension host's: for a
+  * launch's expired login, the ones that launch's commands ran with, where `HOME` picks the login
+  * store; for a palette command, none. `onStdoutLine` gets each line as it arrives; cancelling
+  * `token` kills the CLI.
   */
   private runLoginCommand(args: string[], env: EnvVars, onStdoutLine?: (line: string) => void, token?: vscode.CancellationToken): Promise<LoginCommandOutput> {
     const child = this.spawnCliWithArgsAndEnv(args, env);
@@ -570,7 +571,7 @@ export class MirrordAPI {
   * `mirrord whoami -o json`, or what to tell the user when it fails: a CLI too old for `-o json`,
   * or the CLI's own error.
   */
-  async whoami(env: EnvVars = {}): Promise<{ whoami: Whoami } | { failure: string }> {
+  async whoami(env: EnvVars): Promise<{ whoami: Whoami } | { failure: string }> {
     const output = await this.runLoginCommand(["whoami", "-o", "json"], env);
     const whoami = output.code === 0 ? parseWhoami(output.stdout) : undefined;
     if (whoami !== undefined) {
@@ -583,7 +584,7 @@ export class MirrordAPI {
   /**
   * `mirrord logout --url <url>`.
   */
-  async logout(url: string, env: EnvVars = {}): Promise<LoginCommandOutput> {
+  async logout(url: string, env: EnvVars): Promise<LoginCommandOutput> {
     return await this.runLoginCommand(["logout", "--url", url], env);
   }
 

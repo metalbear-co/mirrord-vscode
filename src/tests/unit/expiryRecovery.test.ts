@@ -53,7 +53,8 @@ const LAUNCH_HOME = '/tmp/launch-home';
 interface CliCall { args: string[], home: string | undefined }
 
 /**
- * Plays the CLI: `whoami -o json` names the expired login as the one in use, `login` succeeds.
+ * Plays the CLI with an expired login: `verify-config` and `ls` fail with it the way the real CLI
+ * reports it, `whoami -o json` names it as the one in use, `login` succeeds.
  */
 function fakeCli(calls: CliCall[]) {
   return (_command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
@@ -63,20 +64,49 @@ function fakeCli(calls: CliCall[]) {
       stderr: new EventEmitter(),
       kill() { },
     });
-    const stdout = args[0] === 'whoami'
-      ? JSON.stringify({
-        operators: [{ url: OPERATOR, host: 'mirrord.corp.example.com', account: 'dev@corp.example.com', expiresAt: '2020-01-01T00:00:00Z', expiresIn: 'expired', active: true }],
-        activeOperator: OPERATOR,
-        kubeContext: null,
-        cloud: null,
-      })
-      : JSON.stringify({ type: 'FinishedTask', name: 'mirrord login', success: true, message: 'Logged in.' });
+    let stdout = '';
+    let stderr = '';
+    let code = 0;
+    switch (args[0]) {
+      case 'whoami':
+        stdout = JSON.stringify({
+          operators: [{ url: OPERATOR, host: 'mirrord.corp.example.com', account: 'dev@corp.example.com', expiresAt: '2020-01-01T00:00:00Z', expiresIn: 'expired', active: true }],
+          activeOperator: OPERATOR,
+          kubeContext: null,
+          cloud: null,
+        });
+        break;
+      case 'login':
+        stdout = JSON.stringify({ type: 'FinishedTask', name: 'mirrord login', success: true, message: 'Logged in.' });
+        break;
+      case 'verify-config':
+        stdout = JSON.stringify({ type: 'Fail', errors: [EXPIRED], loginExpired: { host: 'mirrord.corp.example.com', url: OPERATOR } });
+        break;
+      default:
+        stderr = `Error: ${JSON.stringify({ message: EXPIRED, code: 'mirrord::login_expired', severity: 'error', causes: [] })}`;
+        code = 1;
+    }
     setImmediate(() => {
-      child.stdout.emit('data', `${stdout}\n`);
-      child.emit('close', 0, null);
+      if (stdout) {
+        child.stdout.emit('data', `${stdout}\n`);
+      }
+      if (stderr) {
+        child.stderr.emit('data', `${stderr}\n`);
+      }
+      child.emit('close', code, null);
     });
     return child;
   };
+}
+
+/**
+ * Waits until `done` holds, for work the code starts without awaiting it (the expiry notification).
+ */
+async function until(done: () => boolean): Promise<void> {
+  for (let tick = 0; tick < 500 && !done(); tick++) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(done(), 'the expected CLI calls never happened');
 }
 
 describe('renewing an expired login', () => {
@@ -87,6 +117,8 @@ describe('renewing an expired login', () => {
   const calls: CliCall[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let login: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let api: any;
 
   before(() => {
     moduleLoader._load = function (request: string, ...rest: unknown[]) {
@@ -102,6 +134,8 @@ describe('renewing an expired login', () => {
     require('../../logger').default.init(extension.globalContext);
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     login = require('../../login');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    api = new (require('../../api').MirrordAPI)('/fake/mirrord');
   });
 
   after(() => {
@@ -125,6 +159,31 @@ describe('renewing an expired login', () => {
 
     assert.deepEqual(calls.map(call => call.args[0]), ['whoami', 'login', 'whoami']);
     assert.deepEqual(calls[1]?.args, ['login', '--url', OPERATOR]);
+    for (const call of calls) {
+      assert.equal(call.home, LAUNCH_HOME, `mirrord ${call.args.join(' ')}`);
+    }
+  });
+
+  /**
+   * A launch without a config file starts with `mirrord ls`; its expiry reaches the notification
+   * through the CLI's JSON error, with the variables `ls` ran with.
+   */
+  it('recovers from an expiry on mirrord ls with the launch\'s variables', async () => {
+    await assert.rejects(api.listTargets(null, { HOME: LAUNCH_HOME }, ['pod']));
+    await until(() => calls.some(call => call.args[0] === 'login'));
+
+    assert.deepEqual(calls[1]?.args, ['whoami', '-o', 'json']);
+    for (const call of calls) {
+      assert.equal(call.home, LAUNCH_HOME, `mirrord ${call.args.join(' ')}`);
+    }
+  });
+
+  /** A launch with a config file starts with `verify-config`, which names the login to renew. */
+  it('recovers from an expiry on mirrord verify-config with the launch\'s variables', async () => {
+    await assert.rejects(api.verifyConfig({ fsPath: '/workspace/.mirrord/mirrord.json' }, { HOME: LAUNCH_HOME }));
+    await until(() => calls.some(call => call.args[0] === 'login'));
+
+    assert.ok(calls.some(call => call.args[0] === 'login' && call.args.includes(OPERATOR)));
     for (const call of calls) {
       assert.equal(call.home, LAUNCH_HOME, `mirrord ${call.args.join(' ')}`);
     }

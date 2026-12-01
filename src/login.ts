@@ -43,12 +43,6 @@ export interface CliRun {
 }
 
 /**
- * The CLI and variables the last session or login command used. Background refreshes reuse them
- * instead of resolving the binary again, which shows a notification and may check for updates.
- */
-let lastRun: CliRun | undefined;
-
-/**
  * Counts the `whoami` reads started, so a slow read that finishes after a newer one cannot put the
  * older logins back.
  */
@@ -136,21 +130,18 @@ async function userRun(): Promise<CliRun | undefined> {
       .error();
     return undefined;
   }
-  lastRun = { cliPath, env: {} };
-  return lastRun;
+  return { cliPath, env: {} };
 }
 
 /**
- * Reads the logins again with `run`, or with the CLI and variables used last, and updates the
- * status bar line. Shows nothing: it runs after sessions, when the user did not ask for it.
+ * Reads the logins again with the CLI and variables of `run`, the session or command that just
+ * used them, so the binary is not resolved again (which shows a notification and may check for
+ * updates), and updates the status bar line. Shows nothing: it runs after sessions, when the user
+ * did not ask for it.
  */
-export async function refreshLogins(run?: CliRun): Promise<void> {
-  lastRun = run ?? lastRun;
-  if (lastRun === undefined) {
-    return;
-  }
+export async function refreshLogins(run: CliRun): Promise<void> {
   try {
-    await readWhoami(lastRun);
+    await readWhoami(run);
   } catch (err) {
     Logger.info(`could not read the mirrord logins: ${err}`);
   }
@@ -163,7 +154,6 @@ export async function refreshLogins(run?: CliRun): Promise<void> {
  * next launch reads.
  */
 export async function showLoginExpired(message: string, url: string | undefined, run: CliRun): Promise<void> {
-  lastRun = run;
   let loginUrl = url;
   if (loginUrl === undefined) {
     try {
