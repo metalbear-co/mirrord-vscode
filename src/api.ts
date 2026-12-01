@@ -9,7 +9,7 @@ import { PathLike } from 'fs';
 import { UserSelection } from './targetQuickPick';
 import Logger from './logger';
 import { LOGIN_EXPIRED_CODE, Whoami, parseCliError, parseWhoami, whoamiFailure } from './cliOutput';
-import { showLoginExpired } from './login';
+import { CliRun, showLoginExpired } from './login';
 
 /**
 * Key to access the feedback counter (see `tickFeedbackCounter`) from the global user config.
@@ -200,16 +200,17 @@ export class LoginExpiredError extends Error { }
 /**
  * Shows the CLI's JSON error from `stderr` and returns what to reject the call with, `undefined`
  * when stderr holds no such error. An expired login gets a Log in action instead of the generic
- * notification; `cliPath` is the CLI that failed, asked for the login to renew.
+ * notification; `run` is the CLI that failed and the variables it ran with, so the renewal reads
+ * and writes the login that run reads.
  */
-function reportCliError(stderr: string, cliPath: string): LoginExpiredError | string | undefined {
+function reportCliError(stderr: string, run: CliRun): LoginExpiredError | string | undefined {
   const error = parseCliError(stderr);
   if (error === undefined) {
     return undefined;
   }
 
   if (error.code === LOGIN_EXPIRED_CODE) {
-    showLoginExpired(error.message, undefined, cliPath);
+    showLoginExpired(error.message, undefined, run);
     return new LoginExpiredError(error.message);
   }
 
@@ -376,7 +377,7 @@ export class MirrordAPI {
 
       child.on("close", (code, signal) => {
         cleanup();
-        const rejection = reportCliError(stderrData, this.cliPath);
+        const rejection = reportCliError(stderrData, { cliPath: this.cliPath, env: configEnv });
         if (rejection !== undefined) {
           return reject(rejection);
         }
@@ -517,14 +518,15 @@ export class MirrordAPI {
       //
       // See the documentation for more information.
       const args = ['verify-config', '--ide', `${configPath.fsPath}`];
-      const stdout = await this.exec(args, await this.envWithBranchName(configEnv));
+      const env = await this.envWithBranchName(configEnv);
+      const stdout = await this.exec(args, env);
 
       const verifiedConfig: VerifiedConfig = JSON.parse(stdout);
       // With a config file this is the first CLI call of a session, so an expired login shows up
       // here before `ls` or `ext` run.
       if (verifiedConfig.type === 'Fail' && verifiedConfig.loginExpired) {
         const message = verifiedConfig.errors[0] ?? `Your login to ${verifiedConfig.loginExpired.host} expired.`;
-        showLoginExpired(message, verifiedConfig.loginExpired.url, this.cliPath);
+        showLoginExpired(message, verifiedConfig.loginExpired.url, { cliPath: this.cliPath, env });
         throw new LoginExpiredError(message);
       }
       return verifiedConfig;
@@ -536,10 +538,12 @@ export class MirrordAPI {
   /**
   * Runs a login command (`login`, `logout`, `whoami`) and returns what it printed, whatever its
   * exit code: these commands print their errors for a person, not as JSON, so the caller decides
-  * how to show them. `onStdoutLine` gets each line as it arrives; cancelling `token` kills the CLI.
+  * how to show them. `env` holds the variables of the session the command acts for (`launch.json`'s
+  * `env`, where `HOME` picks the login store). `onStdoutLine` gets each line as it arrives;
+  * cancelling `token` kills the CLI.
   */
-  private runLoginCommand(args: string[], onStdoutLine?: (line: string) => void, token?: vscode.CancellationToken): Promise<LoginCommandOutput> {
-    const child = this.spawnCliWithArgsAndEnv(args, {});
+  private runLoginCommand(args: string[], env: EnvVars, onStdoutLine?: (line: string) => void, token?: vscode.CancellationToken): Promise<LoginCommandOutput> {
+    const child = this.spawnCliWithArgsAndEnv(args, env);
     token?.onCancellationRequested(() => child.kill('SIGTERM'));
 
     return new Promise((resolve, reject) => {
@@ -566,8 +570,8 @@ export class MirrordAPI {
   * `mirrord whoami -o json`, or what to tell the user when it fails: a CLI too old for `-o json`,
   * or the CLI's own error.
   */
-  async whoami(): Promise<{ whoami: Whoami } | { failure: string }> {
-    const output = await this.runLoginCommand(["whoami", "-o", "json"]);
+  async whoami(env: EnvVars = {}): Promise<{ whoami: Whoami } | { failure: string }> {
+    const output = await this.runLoginCommand(["whoami", "-o", "json"], env);
     const whoami = output.code === 0 ? parseWhoami(output.stdout) : undefined;
     if (whoami !== undefined) {
       return { whoami };
@@ -579,8 +583,8 @@ export class MirrordAPI {
   /**
   * `mirrord logout --url <url>`.
   */
-  async logout(url: string): Promise<LoginCommandOutput> {
-    return await this.runLoginCommand(["logout", "--url", url]);
+  async logout(url: string, env: EnvVars = {}): Promise<LoginCommandOutput> {
+    return await this.runLoginCommand(["logout", "--url", url], env);
   }
 
   /**
@@ -588,8 +592,8 @@ export class MirrordAPI {
   * The CLI reports its steps as JSON lines (`MIRRORD_PROGRESS_MODE=json`); each one goes to
   * `onProgress` parsed.
   */
-  async login(url: string, onProgress: (message: Record<string, unknown>) => void, token: vscode.CancellationToken): Promise<LoginCommandOutput> {
-    return await this.runLoginCommand(["login", "--url", url], line => {
+  async login(url: string, env: EnvVars, onProgress: (message: Record<string, unknown>) => void, token: vscode.CancellationToken): Promise<LoginCommandOutput> {
+    return await this.runLoginCommand(["login", "--url", url], env, line => {
       try {
         onProgress(JSON.parse(line));
       } catch {
@@ -654,7 +658,7 @@ export class MirrordAPI {
         });
 
         child.on("close", (code, signal) => {
-          const rejection = reportCliError(stderrData, this.cliPath);
+          const rejection = reportCliError(stderrData, { cliPath: this.cliPath, env });
           if (rejection !== undefined) {
             return reject(rejection);
           }

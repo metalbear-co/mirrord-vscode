@@ -269,7 +269,7 @@ async function main(
 
   // A session can change which login is in use (an expiry, a switch from a terminal), so the
   // status bar reads the logins again.
-  refreshLogins(cliPath);
+  refreshLogins({ cliPath, env: config.env });
 
   if (executionInfo.usesOperator === true) {
     setOperatorUsed();

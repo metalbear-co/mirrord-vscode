@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { MirrordAPI } from './api';
 import { getMirrordBinary } from './binaryManager';
 import { approvalUrl, cliErrorText, loginSummary, OperatorLogin, Whoami } from './cliOutput';
+import { EnvVars } from './config';
 import { globalContext } from './extension';
 import { NotificationBuilder } from './notification';
 import Logger from './logger';
@@ -32,10 +33,20 @@ const MAX_EXPIRY_REDRAW_MS = 25 * 60 * 60 * 1000;
 let lastWhoami: Whoami | undefined;
 
 /**
- * The CLI the last session or login command used. Background refreshes reuse it instead of
- * resolving the binary again, which shows a notification and may check for updates.
+ * A CLI and the variables it runs with. A session's are the launch configuration's `env`, where
+ * `HOME` decides which login store the CLI reads, so the login commands that act for a session run
+ * with them too; commands the user starts from the palette run with the extension host's.
  */
-let lastCliPath: string | undefined;
+export interface CliRun {
+  cliPath: string;
+  env: EnvVars;
+}
+
+/**
+ * The CLI and variables the last session or login command used. Background refreshes reuse them
+ * instead of resolving the binary again, which shows a notification and may check for updates.
+ */
+let lastRun: CliRun | undefined;
 
 /**
  * Counts the `whoami` reads started, so a slow read that finishes after a newer one cannot put the
@@ -89,9 +100,9 @@ function clearWhoami(): void {
 /**
  * Runs `mirrord whoami -o json` and keeps the result, unless a newer read started meanwhile.
  */
-async function readWhoami(api: MirrordAPI): Promise<{ whoami: Whoami } | { failure: string }> {
+async function readWhoami(run: CliRun): Promise<{ whoami: Whoami } | { failure: string }> {
   const read = ++whoamiReads;
-  const result = await api.whoami();
+  const result = await new MirrordAPI(run.cliPath).whoami(run.env);
   if (read === whoamiReads) {
     if ('whoami' in result) {
       setWhoami(result.whoami);
@@ -117,7 +128,7 @@ async function reportingFailures(run: () => Promise<void>): Promise<void> {
 /**
  * The CLI for a command the user started, shown as an error when there is none.
  */
-async function mirrordApi(): Promise<MirrordAPI | undefined> {
+async function userRun(): Promise<CliRun | undefined> {
   const cliPath = await getMirrordBinary(false);
   if (!cliPath) {
     new NotificationBuilder()
@@ -125,21 +136,21 @@ async function mirrordApi(): Promise<MirrordAPI | undefined> {
       .error();
     return undefined;
   }
-  lastCliPath = cliPath;
-  return new MirrordAPI(cliPath);
+  lastRun = { cliPath, env: {} };
+  return lastRun;
 }
 
 /**
- * Reads the logins again with `cliPath`, or with the CLI used last, and updates the status bar
- * line. Shows nothing: it runs after sessions, when the user did not ask for it.
+ * Reads the logins again with `run`, or with the CLI and variables used last, and updates the
+ * status bar line. Shows nothing: it runs after sessions, when the user did not ask for it.
  */
-export async function refreshLogins(cliPath?: string): Promise<void> {
-  lastCliPath = cliPath ?? lastCliPath;
-  if (lastCliPath === undefined) {
+export async function refreshLogins(run?: CliRun): Promise<void> {
+  lastRun = run ?? lastRun;
+  if (lastRun === undefined) {
     return;
   }
   try {
-    await readWhoami(new MirrordAPI(lastCliPath));
+    await readWhoami(lastRun);
   } catch (err) {
     Logger.info(`could not read the mirrord logins: ${err}`);
   }
@@ -147,14 +158,16 @@ export async function refreshLogins(cliPath?: string): Promise<void> {
 
 /**
  * Shows the CLI's expired-login message with a Log in action for `url`, or for the login
- * `mirrord whoami` names as active when `url` is not given. `cliPath` is the CLI that failed.
+ * `mirrord whoami` names as active when `url` is not given. `run` is the CLI that failed and the
+ * variables it ran with: the lookup and the login use both, so the renewed login is the one the
+ * next launch reads.
  */
-export async function showLoginExpired(message: string, url: string | undefined, cliPath: string): Promise<void> {
-  lastCliPath = cliPath;
+export async function showLoginExpired(message: string, url: string | undefined, run: CliRun): Promise<void> {
+  lastRun = run;
   let loginUrl = url;
   if (loginUrl === undefined) {
     try {
-      const result = await readWhoami(new MirrordAPI(cliPath));
+      const result = await readWhoami(run);
       if ('whoami' in result) {
         loginUrl = result.whoami.activeOperator ?? undefined;
       }
@@ -163,13 +176,13 @@ export async function showLoginExpired(message: string, url: string | undefined,
     }
   } else {
     // Not awaited: the notification below stays open until the user acts on it.
-    refreshLogins();
+    refreshLogins(run);
   }
 
   const notification = new NotificationBuilder().withMessage(message);
   if (loginUrl !== undefined) {
     const target = loginUrl;
-    notification.withGenericAction("Log in", async () => reportingFailures(() => login(target)));
+    notification.withGenericAction("Log in", async () => reportingFailures(() => login(target, run)));
   }
   await notification.error();
 }
@@ -201,16 +214,20 @@ async function askForUrl(): Promise<string | undefined> {
 /**
  * Runs `mirrord login --url`. Without `url`, asks for it first. The CLI opens the browser itself;
  * the notification also offers the page, for when the browser did not open.
+ *
+ * `run` is the session the login is for, when it renews an expired one; the login then runs with
+ * that session's CLI and variables.
  */
-export async function login(url?: string): Promise<void> {
+export async function login(url?: string, run?: CliRun): Promise<void> {
   const loginUrl = (url ?? await askForUrl())?.trim();
   if (!loginUrl) {
     return;
   }
-  const api = await mirrordApi();
-  if (api === undefined) {
+  const target = run ?? await userRun();
+  if (target === undefined) {
     return;
   }
+  const api = new MirrordAPI(target.cliPath);
   await globalContext.globalState.update(LAST_LOGIN_URL, loginUrl);
 
   let finalMessage: string | undefined;
@@ -218,7 +235,7 @@ export async function login(url?: string): Promise<void> {
     location: vscode.ProgressLocation.Notification,
     title: `mirrord: logging in to ${loginUrl}`,
     cancellable: true,
-  }, (progress, token) => api.login(loginUrl, message => {
+  }, (progress, token) => api.login(loginUrl, target.env, message => {
     if (message.type === 'NewTask' && typeof message.name === 'string') {
       const page = approvalUrl(message.name);
       if (page !== undefined) {
@@ -243,14 +260,14 @@ export async function login(url?: string): Promise<void> {
       .withMessage(`mirrord login failed: ${cliErrorText(output.stderr)}`)
       .error();
   }
-  await refreshLogins();
+  await refreshLogins(target);
 }
 
 /**
  * Reads the logins for a command the user started, telling them when the CLI cannot list them.
  */
-async function whoamiForUser(api: MirrordAPI): Promise<Whoami | undefined> {
-  const result = await readWhoami(api);
+async function whoamiForUser(run: CliRun): Promise<Whoami | undefined> {
+  const result = await readWhoami(run);
   if ('failure' in result) {
     new NotificationBuilder().withMessage(result.failure).error();
     return undefined;
@@ -271,11 +288,11 @@ function loginItem(operator: OperatorLogin): vscode.QuickPickItem & { url: strin
  * Picks an operator login and runs `mirrord logout --url` for it.
  */
 async function logout(): Promise<void> {
-  const api = await mirrordApi();
-  if (api === undefined) {
+  const run = await userRun();
+  if (run === undefined) {
     return;
   }
-  const whoami = await whoamiForUser(api);
+  const whoami = await whoamiForUser(run);
   if (whoami === undefined) {
     return;
   }
@@ -291,13 +308,13 @@ async function logout(): Promise<void> {
     return;
   }
 
-  const output = await api.logout(picked.url);
+  const output = await new MirrordAPI(run.cliPath).logout(picked.url, run.env);
   if (output.code === 0) {
     new NotificationBuilder().withMessage(output.stdout.trim()).info();
   } else {
     new NotificationBuilder().withMessage(`mirrord logout failed: ${cliErrorText(output.stderr)}`).error();
   }
-  await refreshLogins();
+  await refreshLogins(run);
 }
 
 /**
@@ -305,11 +322,11 @@ async function logout(): Promise<void> {
  * valid and opens the browser when it expired; the last item logs in to another operator.
  */
 async function whoami(): Promise<void> {
-  const api = await mirrordApi();
-  if (api === undefined) {
+  const run = await userRun();
+  if (run === undefined) {
     return;
   }
-  const whoami = await whoamiForUser(api);
+  const whoami = await whoamiForUser(run);
   if (whoami === undefined) {
     return;
   }
