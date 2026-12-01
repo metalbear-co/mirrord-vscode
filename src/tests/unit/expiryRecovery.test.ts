@@ -183,7 +183,7 @@ describe('renewing an expired login', () => {
     await assert.rejects(api.verifyConfig({ fsPath: '/workspace/.mirrord/mirrord.json' }, { HOME: LAUNCH_HOME }));
     await until(() => calls.some(call => call.args[0] === 'login'));
 
-    assert.ok(calls.some(call => call.args[0] === 'login' && call.args.includes(OPERATOR)));
+    assert.deepEqual(calls.find(call => call.args[0] === 'login')?.args, ['login', '--url', OPERATOR]);
     for (const call of calls) {
       assert.equal(call.home, LAUNCH_HOME, `mirrord ${call.args.join(' ')}`);
     }
@@ -193,7 +193,7 @@ describe('renewing an expired login', () => {
   it('renews a login verify-config named with the failed launch\'s variables', async () => {
     await login.showLoginExpired(EXPIRED, OPERATOR, { cliPath: '/fake/mirrord', env: { HOME: LAUNCH_HOME } });
 
-    assert.ok(calls.some(call => call.args[0] === 'login' && call.args.includes(OPERATOR)));
+    assert.deepEqual(calls.find(call => call.args[0] === 'login')?.args, ['login', '--url', OPERATOR]);
     for (const call of calls) {
       assert.equal(call.home, LAUNCH_HOME, `mirrord ${call.args.join(' ')}`);
     }
