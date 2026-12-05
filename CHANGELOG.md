@@ -8,6 +8,15 @@ This project uses [*towncrier*](https://towncrier.readthedocs.io/) and the chang
 
 <!-- towncrier release notes start -->
 
+## [3.75.2](https://github.com/metalbear-co/mirrord-vscode/tree/3.75.2) - 2026-12-05
+
+
+### Fixed
+
+- A `mirrord.autoUpdate` version written with a "v" prefix, such as
+  `"v3.70.1"`, now uses the installed mirrord 3.70.1 or downloads it, instead
+  of failing to match and requesting a release tag that doesn't exist.
+
 ## [3.75.1](https://github.com/metalbear-co/mirrord-vscode/tree/3.75.1) - 2026-11-25
 
 
