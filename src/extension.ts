@@ -6,6 +6,7 @@ import { getMirrordBinary } from './binaryManager';
 import { registerConfigSchemaProvider } from './schema';
 import { MirrordAPI } from './api';
 import Logger from './logger';
+import { LayerLogTail, LineKind } from './layerLog';
 
 export let globalContext: vscode.ExtensionContext;
 
@@ -27,6 +28,12 @@ export async function activate(context: vscode.ExtensionContext) {
 	// and inject the mirrord layer via `mirrord attach <PID>`.
 	if (process.platform === "win32") {
 		Logger.info("Registering DAP tracker factory for Windows attach flow");
+
+		// The attached layers' notices, and their other lines when MIRRORD_LOG asks for them. Not the
+		// debug console: the API writes only to the active session's, and a program run in the
+		// integrated terminal has its output there, not in the console.
+		const layerOutput = vscode.window.createOutputChannel('mirrord layer');
+		context.subscriptions.push(layerOutput);
 		vscode.debug.registerDebugAdapterTrackerFactory('*', {
 			createDebugAdapterTracker(session: vscode.DebugSession) {
 				if (pendingAttaches.length === 0) {
@@ -41,6 +48,17 @@ export async function activate(context: vscode.ExtensionContext) {
 				// pwa-node that don't emit 'process' on child sessions).
 				let pending: PendingAttach | null = null;
 				let attachPromise: Promise<boolean> | null = null;
+				// The attached layer's log, followed until the session ends.
+				let layerLog: LayerLogTail | null = null;
+				let noticeShown = false;
+				// A session can end while `mirrord attach` still runs; its log must not be followed then.
+				let sessionEnded = false;
+
+				function stopLayerLog(): void {
+					sessionEnded = true;
+					void layerLog?.stop();
+					layerLog = null;
+				}
 
 				/**
 				 * Consume a pending attach and start DLL injection for the given PID.
@@ -54,8 +72,23 @@ export async function activate(context: vscode.ExtensionContext) {
 					attachPromise = (async () => {
 						try {
 							const api = new MirrordAPI(pending!.cliPath);
-							await api.attach(pid, pending!.configEnv);
+							const logPath = await api.attach(pid, pending!.configEnv);
 							Logger.info(`mirrord: layer injected into process ${pid}`);
+							if (logPath && !sessionEnded) {
+								Logger.debug(`mirrord: following the layer log ${logPath}`);
+								layerLog = new LayerLogTail(logPath, (line, kind) => {
+									layerOutput.appendLine(line);
+									// A notice is meant to be read: bring the channel up once a session, keeping the focus.
+									if (kind === LineKind.Notice && !noticeShown) {
+										noticeShown = true;
+										layerOutput.show(true);
+									}
+								});
+								layerLog.start();
+							} else if (!logPath) {
+								// An older CLI names no log; its layer still writes to the program's stderr.
+								Logger.debug(`mirrord: attach named no layer log for process ${pid}`);
+							}
 							return true;
 						} catch (err) {
 							const errorMsg = err instanceof Error ? err.message : String(err);
@@ -67,6 +100,8 @@ export async function activate(context: vscode.ExtensionContext) {
 				}
 
 				return {
+					onWillStopSession: stopLayerLog,
+					onExit: stopLayerLog,
 					onDidSendMessage: async (message: DebugProtocol.ProtocolMessage) => {
 						/* ────────────────────────────────────────────────────────────────────────── */
 
