@@ -10,6 +10,7 @@ import { UserSelection } from './targetQuickPick';
 import Logger from './logger';
 import { LOGIN_EXPIRED_CODE, Whoami, parseCliError, parseWhoami, whoamiFailure } from './cliOutput';
 import { CliRun, showLoginExpired } from './login';
+import { attachedLayerLog } from './layerLog';
 
 /**
 * Key to access the feedback counter (see `tickFeedbackCounter`) from the global user config.
@@ -343,9 +344,14 @@ export class MirrordAPI {
 
   // Execute the mirrord cli with the given arguments, return stdout.
   private async exec(args: string[], configEnv: EnvVars, timeoutMs?: number): Promise<string> {
+    return (await this.run(args, configEnv, timeoutMs)).stdout;
+  }
+
+  // Execute the mirrord cli with the given arguments, return what it printed on both streams.
+  private async run(args: string[], configEnv: EnvVars, timeoutMs?: number): Promise<{ stdout: string, stderr: string }> {
     const child = this.spawnCliWithArgsAndEnv(args, configEnv);
 
-    return await new Promise<string>((resolve, reject) => {
+    return await new Promise<{ stdout: string, stderr: string }>((resolve, reject) => {
       let stdoutData = "";
       let stderrData = "";
       let timeoutHandle: NodeJS.Timeout | undefined;
@@ -390,7 +396,7 @@ export class MirrordAPI {
           return reject(`process was killed by signal: ${signal}`);
         }
 
-        resolve(stdoutData);
+        resolve({ stdout: stdoutData, stderr: stderrData });
       });
     });
   }
@@ -606,9 +612,12 @@ export class MirrordAPI {
   /**
   * Attaches the mirrord layer to an already-running process by PID.
   * Used on Windows where LD_PRELOAD is not available.
+  *
+  * @returns The layer's log file, when the CLI names one (see `attachedLayerLog`).
   */
-  async attach(pid: number, configEnv: EnvVars): Promise<void> {
-    await this.exec(["attach", pid.toString()], configEnv, 30000);
+  async attach(pid: number, configEnv: EnvVars): Promise<string | undefined> {
+    const { stderr } = await this.run(["attach", pid.toString()], configEnv, 30000);
+    return attachedLayerLog(stderr);
   }
 
   /**

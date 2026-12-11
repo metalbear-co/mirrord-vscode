@@ -1,0 +1,6 @@
+  2026-12-11T09:18:57.829832Z DEBUG mirrord_layer_lib::process::windows::sync: created layer initialization events, child_pid: 4604
+    at mirrord\layer-lib\src\process\windows\sync.rs:135
+
+  2026-12-11T09:18:57.891597Z DEBUG mirrord_layer_lib::process::windows::sync: layer initialization wait ended, child_pid: 4604, outcome: Signaled
+    at mirrord\layer-lib\src\process\windows\sync.rs:236
+
