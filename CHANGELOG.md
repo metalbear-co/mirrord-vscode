@@ -8,6 +8,20 @@ This project uses [*towncrier*](https://towncrier.readthedocs.io/) and the chang
 
 <!-- towncrier release notes start -->
 
+## [3.76.0](https://github.com/metalbear-co/mirrord-vscode/tree/3.76.0) - 2026-12-12
+
+
+### Added
+
+- Added commands to log in to, log out of and list operator logins.
+
+
+### Fixed
+
+- A `mirrord.autoUpdate` version written with a "v" prefix, such as
+  `"v3.70.1"`, now uses the installed mirrord 3.70.1 or downloads it, instead
+  of failing to match and requesting a release tag that doesn't exist.
+
 ## [3.75.1](https://github.com/metalbear-co/mirrord-vscode/tree/3.75.1) - 2026-11-25
 
 
