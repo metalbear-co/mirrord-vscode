@@ -1,0 +1,8 @@
+tid(25492) 2026-12-11T09:12:58.792444Z HEADER mirrord layer log, relay=notices
+tid(25492) 2026-12-11T09:12:58.793619Z  INFO mirrord_layer_win: mirrord/layer-win/src/lib.rs:140: layer loading injection_method="load-library" child_injection_method=load-library
+tid(25492) 2026-12-11T09:12:58.803806Z  INFO mirrord_layer_lib::setup: mirrord/layer-lib/src\setup.rs:206: incoming has changed incoming_mode=IncomingMode { steal: false, http_settings: None }
+tid(25492) 2026-12-11T09:12:58.815342Z  INFO mirrord_layer_win::iocp: an event whose own text
+held a line break
+tid(25492) 2026-12-11T09:29:35.497554Z NOTICE mirrord-layer panicked at mirrord/layer-win/src/lib.rs:12:5: the test's panic
+with a second line
+tid(25492) 2026-12-11T09:12:58.815406Z  INFO mirrord_layer_win::hooks: mirrord/layer-win/src\hooks\mod.rs:40: Enabling process hooks (always required on Windows)

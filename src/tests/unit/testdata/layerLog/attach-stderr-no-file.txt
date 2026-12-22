@@ -1,0 +1,1 @@
+layer log: the newest mirrord-layer_*_pid25036_* file in its MIRRORD_LAYER_LOG_PATH, or in C:\Users\dev\AppData\Local\Temp\mirrord\unsessioned

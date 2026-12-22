@@ -1,0 +1,4 @@
+tid(26180) 2026-12-11T09:17:49.375067Z HEADER mirrord layer log, relay=everything
+tid(26180) 2026-12-11T09:17:49.376495Z  INFO mirrord_layer_win: mirrord/layer-win/src/lib.rs:140: layer loading injection_method="load-library" child_injection_method=load-library
+tid(26180) 2026-12-11T09:17:49.376898Z DEBUG mirrord_layer_lib::process::windows::sync: mirrord/layer-lib/src\process\windows\sync.rs:268: claimed the layer readiness event pid=26176
+tid(26180) 2026-12-11T09:29:35.497554Z NOTICE mirrord-layer is ignoring `mirrord_layer_win=bogus` in MIRRORD_LOG: error parsing level filter
