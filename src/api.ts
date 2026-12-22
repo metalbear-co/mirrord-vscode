@@ -43,6 +43,13 @@ const NEWSLETTER_COUNTER_PROMPT_AFTER_FIRST = 20;
 const NEWSLETTER_COUNTER_PROMPT_AFTER_SECOND = 100;
 
 /**
+* How long `mirrord ext` may print nothing before the session is given up on. The CLI prints a
+* `KeepAlive` line every 20 seconds while it waits on the cluster, such as for a branch database
+* or a target restart, so only a start that stopped making progress stays silent this long.
+*/
+const EXT_IDLE_TIMEOUT_MS = 120 * 1000;
+
+/**
 * Environment variable name for listing targets with a specific type via the CLI 'ls' command.
 */
 const MIRRORD_LS_TARGET_TYPES_ENV = "MIRRORD_LS_TARGET_TYPES";
@@ -615,7 +622,7 @@ export class MirrordAPI {
   * Runs the extension execute sequence, creating agent and gathering execution runtime while also
   * setting env vars, both from system, and from `launch.json` (`configEnv`).
   *
-  * Has 60 seconds timeout
+  * Kills the CLI and fails when it prints nothing for {@link EXT_IDLE_TIMEOUT_MS}.
   *
   * @param quickPickSelection target selected by the user from the quick pick widget.
   *                             `undefined` if we found the target in the config,
@@ -636,10 +643,6 @@ export class MirrordAPI {
       cancellable: false
     }, (progress, _) => {
       return new Promise<MirrordExecution>((resolve, reject) => {
-        setTimeout(() => {
-          reject("timeout");
-        }, 120 * 1000);
-
         const args = makeMirrordArgs(quickPickSelection?.path, configFile, executable);
         let env: EnvVars;
         if (quickPickSelection?.namespace) {
@@ -650,15 +653,32 @@ export class MirrordAPI {
 
         const child = this.spawnCliWithArgsAndEnv(args, env);
 
+        // The CLI goes on printing once the session runs, and the idle timeout must not end it.
+        let started = false;
+        let idleTimeout: NodeJS.Timeout | undefined;
+        const resetIdleTimeout = () => {
+          clearTimeout(idleTimeout);
+          if (started) {
+            return;
+          }
+          idleTimeout = setTimeout(() => {
+            child.kill();
+            reject(`mirrord printed no progress for ${EXT_IDLE_TIMEOUT_MS / 1000} seconds`);
+          }, EXT_IDLE_TIMEOUT_MS);
+        };
+        resetIdleTimeout();
+
         let stderrData = "";
         child.stderr.on("data", (data) => stderrData += data.toString());
 
         child.on("error", (err) => {
+          clearTimeout(idleTimeout);
           Logger.error(err.message);
           reject(`process failed: ${err.message}`);
         });
 
         child.on("close", (code, signal) => {
+          clearTimeout(idleTimeout);
           const rejection = reportCliError(stderrData, { cliPath: this.cliPath, env });
           if (rejection !== undefined) {
             return reject(rejection);
@@ -678,6 +698,7 @@ export class MirrordAPI {
         let buffer = "";
         child.stdout.on("data", (data) => {
           Logger.trace(`child process stdout: ${data}`);
+          resetIdleTimeout();
           buffer += data;
           // fml - AH
           const messages = buffer.split("\n");
@@ -702,6 +723,8 @@ export class MirrordAPI {
               if (message["success"]) {
                 progress.report({ message: "mirrord started successfully, launching target." });
 
+                started = true;
+                clearTimeout(idleTimeout);
                 return resolve(MirrordExecution.mirrordExecutionFromJson(message["message"]));
               }
             }
@@ -710,6 +733,10 @@ export class MirrordAPI {
             // object, but it won't show anything! There is no json->string conversion, it just
             // silently does nothing (no compiler warnings either).
             switch (message["type"]) {
+              case "KeepAlive": {
+                // Only resets the idle timeout, which any line does.
+                break;
+              }
               case "Warning": {
                 warningHandler.handle(message["message"]);
                 break;
