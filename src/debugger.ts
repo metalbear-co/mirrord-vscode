@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { globalContext } from "./extension";
 import { isTargetSet, MirrordConfigManager } from "./config";
-import { LoginExpiredError, MirrordAPI, mirrordFailure, MirrordExecution } from "./api";
+import { LoginExpiredError, MirrordAPI, mirrordFailure, MirrordExecution, StartCancelledError } from "./api";
 import { refreshLogins } from "./login";
 import { updateTelemetries } from "./versionCheck";
 import { getMirrordBinary } from "./binaryManager";
@@ -261,6 +261,10 @@ async function main(
       config.env,
     );
   } catch (err) {
+    // `undefined` stops the launch without opening the launch configuration, as `null` does.
+    if (err instanceof StartCancelledError) {
+      return undefined;
+    }
     if (!(err instanceof LoginExpiredError)) {
       mirrordFailure(`mirrord preparation failed: ${err}`);
     }
