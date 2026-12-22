@@ -205,6 +205,12 @@ function isRichMirrordLsOutput(output: MirrordLsOutput | string[]): output is Mi
 export class LoginExpiredError extends Error { }
 
 /**
+* Rejection of `binaryExecute` after the user cancelled the start from its progress notification.
+* The user chose to stop, so callers skip their failure notification.
+*/
+export class StartCancelledError extends Error { }
+
+/**
  * Shows the CLI's JSON error from `stderr` and returns what to reject the call with, `undefined`
  * when stderr holds no such error. An expired login gets a Log in action instead of the generic
  * notification; `run` is the CLI that failed and the variables it ran with, so the renewal reads
@@ -622,7 +628,8 @@ export class MirrordAPI {
   * Runs the extension execute sequence, creating agent and gathering execution runtime while also
   * setting env vars, both from system, and from `launch.json` (`configEnv`).
   *
-  * Kills the CLI and fails when it prints nothing for {@link EXT_IDLE_TIMEOUT_MS}.
+  * Kills the CLI and fails when it prints nothing for {@link EXT_IDLE_TIMEOUT_MS}, or with
+  * {@link StartCancelledError} when the user cancels the start from the progress notification.
   *
   * @param quickPickSelection target selected by the user from the quick pick widget.
   *                             `undefined` if we found the target in the config,
@@ -640,8 +647,8 @@ export class MirrordAPI {
     return await vscode.window.withProgress({
       location: vscode.ProgressLocation.Notification,
       title: "mirrord",
-      cancellable: false
-    }, (progress, _) => {
+      cancellable: true
+    }, (progress, token) => {
       return new Promise<MirrordExecution>((resolve, reject) => {
         const args = makeMirrordArgs(quickPickSelection?.path, configFile, executable);
         let env: EnvVars;
@@ -667,6 +674,12 @@ export class MirrordAPI {
           }, EXT_IDLE_TIMEOUT_MS);
         };
         resetIdleTimeout();
+
+        token.onCancellationRequested(() => {
+          clearTimeout(idleTimeout);
+          child.kill();
+          reject(new StartCancelledError("mirrord start was cancelled"));
+        });
 
         let stderrData = "";
         child.stderr.on("data", (data) => stderrData += data.toString());
