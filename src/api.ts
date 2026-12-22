@@ -691,6 +691,10 @@ export class MirrordAPI {
           if (signal !== null) {
             return reject(`process was killed by signal: ${signal}`);
           }
+
+          if (!started) {
+            reject("mirrord exited without starting the session");
+          }
         });
 
         const warningHandler = new MirrordWarningHandler();
