@@ -8,6 +8,25 @@ This project uses [*towncrier*](https://towncrier.readthedocs.io/) and the chang
 
 <!-- towncrier release notes start -->
 
+## [3.76.0](https://github.com/metalbear-co/mirrord-vscode/tree/3.76.0) - 2026-12-25
+
+
+### Added
+
+- Added commands to log in to, log out of and list operator logins.
+
+
+### Fixed
+
+- A `mirrord.autoUpdate` version written with a "v" prefix, such as
+  `"v3.70.1"`, now uses the installed mirrord 3.70.1 or downloads it, instead
+  of failing to match and requesting a release tag that doesn't exist.
+- A session's start no longer fails after 2 minutes while mirrord still reports
+  progress, such as while it waits for a branch database or the operator
+  restarts the target. It fails only when mirrord prints nothing for 2 minutes,
+  and stops the mirrord process when it does. A start can also be cancelled
+  from its progress notification.
+
 ## [3.75.1](https://github.com/metalbear-co/mirrord-vscode/tree/3.75.1) - 2026-11-25
 
 

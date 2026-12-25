@@ -1,1 +1,0 @@
-A session's start no longer fails after 2 minutes while mirrord still reports progress, such as while it waits for a branch database or the operator restarts the target. It fails only when mirrord prints nothing for 2 minutes, and stops the mirrord process when it does. A start can also be cancelled from its progress notification.
